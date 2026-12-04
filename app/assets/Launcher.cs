@@ -47,7 +47,8 @@ namespace WallpaperRotatorLauncher
                 ProcessStartInfo startInfo = new ProcessStartInfo();
                 startInfo.FileName = powerShellPath;
                 startInfo.Arguments = "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + scriptPath + "\"";
-                if (args.Length == 1 && string.Equals(args[0], "--preview", StringComparison.OrdinalIgnoreCase))
+                if (Array.Exists(args, argument =>
+                    string.Equals(argument, "--preview", StringComparison.OrdinalIgnoreCase)))
                     startInfo.Arguments += " -Preview";
                 startInfo.WorkingDirectory = appRoot;
                 startInfo.UseShellExecute = false;

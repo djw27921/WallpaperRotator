@@ -34,11 +34,14 @@ namespace WallpaperRotator
         }
 
         private const int FadeMilliseconds = 400;
-        private readonly Frame[] _frames;
-        private readonly int _frameInterval;
-        private readonly bool _cycleColors;
-        private readonly bool _spray;
-        private readonly bool _simultaneous;
+        private Frame[] _frames;
+        private int _frameInterval;
+        private bool _dynamicColorEnabled;
+        private bool _laserEnabled;
+        private bool _cycleColors;
+        private bool _spray;
+        private bool _simultaneous;
+        private readonly ToolStrip _optionsBar = new ToolStrip();
         private readonly LaserScene _scene;
         private readonly System.Windows.Forms.Timer _timer =
             new System.Windows.Forms.Timer { Interval = LaserScene.FrameMilliseconds };
@@ -54,26 +57,108 @@ namespace WallpaperRotator
         private long _fadeStart;
         private bool _drawLaser;
 
-        public WallpaperPreview(Frame[] frames, int frameInterval, bool laser, bool cycleColors,
-            bool spray, bool simultaneous)
+        public event EventHandler OptionsChanged;
+
+        public bool DynamicColorEnabled { get { return _dynamicColorEnabled; } }
+        public bool LaserEnabled { get { return _laserEnabled; } }
+        public bool LaserColorEnabled { get { return _cycleColors; } }
+        public bool SprayEnabled { get { return _spray; } }
+        public bool SimultaneousLasers { get { return _simultaneous; } }
+        public int CurrentSourceIndex { get { return _frames[_frameIndex].SourceIndex; } }
+
+        public WallpaperPreview(Frame[] frames, int frameInterval, bool dynamicColor, bool laser,
+            bool cycleColors, bool spray, bool simultaneous)
         {
             _frames = frames;
             _frameInterval = frameInterval;
+            _dynamicColorEnabled = dynamicColor;
+            _laserEnabled = laser;
             _cycleColors = cycleColors;
             _spray = spray;
             _simultaneous = simultaneous;
             _current = new Bitmap(frames[0].Path);
-            if (laser)
-                _scene = new LaserScene();
+            _scene = new LaserScene();
 
-            ClientSize = new Size(960, 600);
+            ClientSize = new Size(960, 640);
             MinimumSize = new Size(320, 240);
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Color.Black;
             DoubleBuffered = true;
             ResizeRedraw = true;
+            _optionsBar.GripStyle = ToolStripGripStyle.Hidden;
+            _optionsBar.Dock = DockStyle.Top;
+            AddOption("dynamic", "动态色彩", dynamicColor);
+            AddOption("laser", "镭射", laser);
+            AddOption("laser-color", "镭射变色", cycleColors);
+            AddOption("spray", "喷气", spray);
+            AddOption("simultaneous", "眼鼻同时", simultaneous);
+            Controls.Add(_optionsBar);
             ConfigureScene();
             _timer.Tick += (sender, args) => Invalidate();
+        }
+
+        private void AddOption(string name, string text, bool enabled)
+        {
+            var button = new ToolStripButton(text)
+            {
+                CheckOnClick = true,
+                Checked = enabled,
+                DisplayStyle = ToolStripItemDisplayStyle.Text,
+                Tag = name
+            };
+            button.CheckedChanged += OnOptionChanged;
+            _optionsBar.Items.Add(button);
+        }
+
+        private void OnOptionChanged(object sender, EventArgs e)
+        {
+            var button = (ToolStripButton)sender;
+            switch ((string)button.Tag)
+            {
+                case "dynamic": _dynamicColorEnabled = button.Checked; break;
+                case "laser": _laserEnabled = button.Checked; break;
+                case "laser-color": _cycleColors = button.Checked; break;
+                case "spray": _spray = button.Checked; break;
+                case "simultaneous": _simultaneous = button.Checked; break;
+            }
+
+            ConfigureScene();
+            UpdatePlaybackTimer();
+            Invalidate();
+            EventHandler handler = OptionsChanged;
+            if (handler != null)
+                handler(this, EventArgs.Empty);
+        }
+
+        public void SetFrames(Frame[] frames, int frameInterval, int sourceIndex)
+        {
+            if (frames == null || frames.Length == 0)
+                throw new ArgumentException("预览至少需要一张图片。", "frames");
+
+            int nextIndex = Array.FindIndex(frames, frame => frame.SourceIndex == sourceIndex);
+            if (nextIndex < 0)
+                nextIndex = 0;
+            Bitmap next = new Bitmap(frames[nextIndex].Path);
+
+            if (_preloadedFrame != null)
+            {
+                ReleasePreloadedFrame(_preloadedFrame);
+                _preloadedFrame = null;
+            }
+            ReleaseBitmap(ref _outgoing);
+            ReleaseBitmap(ref _outgoingBackground);
+            ReleaseBitmap(ref _background);
+            ReleaseBitmap(ref _current);
+
+            _frames = frames;
+            _frameInterval = frameInterval;
+            _frameIndex = nextIndex;
+            _current = next;
+            _clock.Restart();
+            ConfigureScene();
+            UpdatePlaybackTimer();
+            PreloadNextFrame();
+            Invalidate();
         }
 
         protected override void OnShown(EventArgs e)
@@ -107,7 +192,8 @@ namespace WallpaperRotator
 
         private void UpdatePlaybackTimer()
         {
-            _timer.Enabled = WindowState != FormWindowState.Minimized && (_frames.Length > 1 || _scene != null);
+            _timer.Enabled = WindowState != FormWindowState.Minimized &&
+                (_frames.Length > 1 || _drawLaser);
         }
 
         private void PreloadNextFrame()
@@ -163,7 +249,8 @@ namespace WallpaperRotator
         private void ConfigureScene()
         {
             int[] points = _frames[_frameIndex].Points;
-            _drawLaser = _scene != null && points.Length >= 4 && ClientSize.Width > 0 && ClientSize.Height > 0;
+            _drawLaser = _laserEnabled && _scene != null && points != null && points.Length >= 2 &&
+                ClientSize.Width > 0 && ClientSize.Height > 0;
             if (_drawLaser)
                 _scene.Configure(ClientSize, _current.Width, _current.Height, 3, points);
         }

@@ -1494,6 +1494,22 @@ function Cleanup-App {
     } catch { }
 }
 
+function Set-PreviewFrames {
+    param([int]$SourceIndex = -1)
+
+    $items = @(Build-SlideshowItems)
+    $frames = foreach ($item in $items) {
+        $frame = [WallpaperRotator.WallpaperPreview+Frame]::new()
+        $frame.Path = $item.Path
+        $frame.SourceIndex = $item.SourceIndex
+        $frame.Points = [int[]]$script:Images[$item.SourceIndex].LaserPoints
+        $frame
+    }
+    $interval = [Math]::Max(250, [int][Math]::Floor($script:TickMilliseconds / $items[0].FrameCount))
+    $script:Window.SetFrames([WallpaperRotator.WallpaperPreview+Frame[]]$frames, $interval, $SourceIndex)
+    Update-CacheRetention -Playlist $items
+}
+
 function Start-WallpaperPreview {
     Reload-Images
     if ($script:Images.Count -eq 0) {
@@ -1511,10 +1527,23 @@ function Start-WallpaperPreview {
     }
     $interval = [Math]::Max(250, [int][Math]::Floor($script:TickMilliseconds / $items[0].FrameCount))
     $script:Window = [WallpaperRotator.WallpaperPreview]::new(
-        [WallpaperRotator.WallpaperPreview+Frame[]]$frames, $interval, $script:LaserEnabled,
-        $script:LaserColorEnabled, $script:SprayEnabled, $script:SimultaneousLasers)
+        [WallpaperRotator.WallpaperPreview+Frame[]]$frames, $interval, $script:DynamicColorEnabled,
+        $script:LaserEnabled, $script:LaserColorEnabled, $script:SprayEnabled, $script:SimultaneousLasers)
     $script:Window.Text = '壁纸轮播 · 实时预览'
     $script:Window.Icon = Get-AppIcon
+    $script:Window.Add_OptionsChanged({
+        param($preview, $eventArgs)
+        $dynamicColorChanged = $script:DynamicColorEnabled -ne [bool]$preview.DynamicColorEnabled
+        $script:DynamicColorEnabled = [bool]$preview.DynamicColorEnabled
+        $script:LaserEnabled = [bool]$preview.LaserEnabled
+        $script:LaserColorEnabled = [bool]$preview.LaserColorEnabled
+        $script:SprayEnabled = [bool]$preview.SprayEnabled
+        $script:SimultaneousLasers = [bool]$preview.SimultaneousLasers
+        Save-Settings
+        if ($dynamicColorChanged) {
+            Set-PreviewFrames -SourceIndex $preview.CurrentSourceIndex
+        }
+    })
     Update-CacheRetention -Playlist $items
     [System.Windows.Forms.Application]::Run($script:Window)
 }

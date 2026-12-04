@@ -738,19 +738,26 @@ namespace WallpaperRotator
         {
             int index = nose ? side + 2 : side;
             long previous = Math.Max(0, elapsed - Math.Min(BeamTrailMilliseconds, age));
-            _beamEnds[index] = RayToEdge(origin, side, BeamTilt(elapsed, index, nose));
-            _trailEnds[index] = RayToEdge(origin, side, BeamTilt(previous, index, nose));
+            _beamEnds[index] = RayToEdge(origin, BeamAngle(elapsed, index));
+            _trailEnds[index] = RayToEdge(origin, BeamAngle(previous, index));
             Include(ref bounds, origin, _beamEnds[index], 49);
             Include(ref bounds, origin, _trailEnds[index], 19);
         }
 
-        private double BeamTilt(long elapsed, int index, bool nose)
+        private double BeamAngle(long elapsed, int index)
         {
             long step = elapsed / SweepTargetMilliseconds;
             float blend = Smooth((elapsed % SweepTargetMilliseconds) / (float)SweepTargetMilliseconds);
-            double start = SweepTarget(step, index);
-            double angle = start + (SweepTarget(step + 1, index) - start) * blend;
-            return nose ? 0.37 + angle * 1.11 : -1.22 + angle * 2.38;
+            const double fullTurn = Math.PI * 2.0;
+            double start = SweepTarget(step, index) * fullTurn;
+            double change = SweepTarget(step + 1, index) * fullTurn - start;
+            if (change > Math.PI)
+                change -= fullTurn;
+            else if (change < -Math.PI)
+                change += fullTurn;
+
+            double angle = start + change * blend;
+            return (angle % fullTurn + fullTurn) % fullTurn;
         }
 
         private double SweepTarget(long step, int index)
@@ -781,11 +788,12 @@ namespace WallpaperRotator
             return Smooth(age / duration) * Smooth((PairMilliseconds + duration - age) / duration);
         }
 
-        private PointF RayToEdge(PointF origin, int side, double tilt)
+        private PointF RayToEdge(PointF origin, double angle)
         {
-            double dx = (side == 0 ? -1 : 1) * Math.Cos(tilt);
-            double dy = Math.Sin(tilt);
-            double xDistance = ((dx < 0 ? _screen.Left : _screen.Right) - origin.X) / dx;
+            double dx = Math.Cos(angle);
+            double dy = Math.Sin(angle);
+            double xDistance = Math.Abs(dx) < 0.0001 ? double.PositiveInfinity
+                : ((dx < 0 ? _screen.Left : _screen.Right) - origin.X) / dx;
             double yDistance = Math.Abs(dy) < 0.0001 ? double.PositiveInfinity
                 : ((dy < 0 ? _screen.Top : _screen.Bottom) - origin.Y) / dy;
             double distance = Math.Min(xDistance, yDistance);
