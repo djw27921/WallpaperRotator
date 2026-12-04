@@ -1,7 +1,5 @@
 {
     "DynamicColorEnabled":  true,
     "LaserEnabled":  true,
-    "LaserColorEnabled":  true,
-    "SprayEnabled":  true,
-    "SimultaneousLasers":  true
+    "LaserColorEnabled":  true
 }

@@ -37,8 +37,6 @@ namespace WallpaperRotator
         private readonly Frame[] _frames;
         private readonly int _frameInterval;
         private readonly bool _cycleColors;
-        private readonly bool _spray;
-        private readonly bool _simultaneous;
         private readonly LaserScene _scene;
         private readonly System.Windows.Forms.Timer _timer =
             new System.Windows.Forms.Timer { Interval = LaserScene.FrameMilliseconds };
@@ -54,14 +52,11 @@ namespace WallpaperRotator
         private long _fadeStart;
         private bool _drawLaser;
 
-        public WallpaperPreview(Frame[] frames, int frameInterval, bool laser, bool cycleColors,
-            bool spray, bool simultaneous)
+        public WallpaperPreview(Frame[] frames, int frameInterval, bool laser, bool cycleColors)
         {
             _frames = frames;
             _frameInterval = frameInterval;
             _cycleColors = cycleColors;
-            _spray = spray;
-            _simultaneous = simultaneous;
             _current = new Bitmap(frames[0].Path);
             if (laser)
                 _scene = new LaserScene();
@@ -256,7 +251,7 @@ namespace WallpaperRotator
             if (_drawLaser)
             {
                 graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                _scene.PrepareFrame(elapsed, _cycleColors, _spray, _simultaneous);
+                _scene.PrepareFrame(elapsed, _cycleColors);
                 _scene.Draw(graphics);
             }
             base.OnPaint(e);

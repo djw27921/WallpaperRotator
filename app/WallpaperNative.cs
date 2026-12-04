@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -363,23 +363,18 @@ namespace WallpaperRotator
                             }
                         }
 
-                        int pointCount = centers.Count == 4 ? 4 : 2;
-                        for (int i = 0; i < pointCount; i += 2)
+                        centers.Sort((first, second) => first.Y.CompareTo(second.Y));
+                        PointF left = centers[0];
+                        PointF right = centers[1];
+                        if (left.X > right.X)
                         {
-                            if (centers[i].X > centers[i + 1].X)
-                            {
-                                PointF first = centers[i];
-                                centers[i] = centers[i + 1];
-                                centers[i + 1] = first;
-                            }
+                            left = centers[1];
+                            right = centers[0];
                         }
-                        int[] flattened = new int[pointCount * 2];
-                        for (int i = 0; i < pointCount; i++)
-                        {
-                            flattened[i * 2] = (int)Math.Round(centers[i].X);
-                            flattened[i * 2 + 1] = (int)Math.Round(centers[i].Y);
-                        }
-                        result.Points = flattened;
+                        result.Points = new[] {
+                            (int)Math.Round(left.X), (int)Math.Round(left.Y),
+                            (int)Math.Round(right.X), (int)Math.Round(right.Y)
+                        };
                         result.Prepared = true;
 
                         Marshal.Copy(pixels, 0, data.Scan0, pixels.Length);
@@ -457,41 +452,23 @@ namespace WallpaperRotator
     {
         internal const int FrameMilliseconds = 40;
         private const int CycleMilliseconds = 4800;
-        private const int PairMilliseconds = CycleMilliseconds / 2;
-        private const int CrossfadeHalfMilliseconds = 80;
         private const int BeamTrailMilliseconds = 76;
         private const int SweepTargetMilliseconds = 200;
-        private const float EarJetLength = 425f;
-        private const float NoseJetLength = 310f;
         private static readonly Color Red = Color.FromArgb(237, 28, 36);
         private static readonly Color BeamCore = Color.FromArgb(255, 244, 234);
-        private static readonly Color Vapor = Color.FromArgb(232, 246, 255);
-        private static readonly Color WarmVapor = Color.FromArgb(255, 197, 181);
         private static readonly Color[] LaserColors = BuildLaserColors();
-        private static readonly float[] VaporSpread = BuildVaporSpread();
 
         private readonly uint _sweepSeed = unchecked((uint)Guid.NewGuid().GetHashCode());
         private readonly PointF[] _eyes = new PointF[2];
-        private readonly PointF[] _nostrils = new PointF[2];
-        private readonly PointF[] _ears = new PointF[2];
-        private readonly PointF[] _beamEnds = new PointF[4];
-        private readonly PointF[] _trailEnds = new PointF[4];
+        private readonly PointF[] _beamEnds = new PointF[2];
+        private readonly PointF[] _trailEnds = new PointF[2];
         private readonly GraphicsPath _circle = new GraphicsPath();
         private readonly PathGradientBrush _glow;
         private readonly SolidBrush _core = new SolidBrush(Color.White);
         private readonly Pen _pen = new Pen(Color.White);
-        private readonly Bitmap[] _vaporSprites = BuildVaporSprites(Vapor);
-        private readonly Bitmap[] _warmVaporSprites = BuildVaporSprites(WarmVapor);
         private Rectangle _screen;
         private float _scale;
-        private bool _hasNostrils;
         private int _phase;
-        private float _eyeBeam;
-        private float _noseBeam;
-        private float _earPuff;
-        private float _nosePuff;
-        private float _earPuffPower;
-        private float _nosePuffPower;
         private Color _laserColor;
 
         public LaserScene()
@@ -526,111 +503,47 @@ namespace WallpaperRotator
             float x = (screen.Width - imageWidth * scaleX) / 2f;
             float y = (screen.Height - imageHeight * scaleY) / 2f;
             _scale = Math.Max(0.15f, (scaleX + scaleY) / 2f * imageWidth / 1920f);
-            _hasNostrils = points.Length >= 8;
-            for (int i = 0; i < 2; i++)
-            {
+            for (int i = 0; i < _eyes.Length; i++)
                 _eyes[i] = new PointF(x + points[i * 2] * scaleX, y + points[i * 2 + 1] * scaleY);
-                if (_hasNostrils)
-                    _nostrils[i] = new PointF(x + points[i * 2 + 4] * scaleX, y + points[i * 2 + 5] * scaleY);
-            }
-            float eyeSpan = _eyes[1].X - _eyes[0].X;
-            _ears[0] = new PointF(_eyes[0].X - 0.98f * eyeSpan, _eyes[0].Y + 0.27f * eyeSpan);
-            _ears[1] = new PointF(_eyes[1].X + 0.73f * eyeSpan, _eyes[1].Y + 0.33f * eyeSpan);
         }
 
-        internal Rectangle PrepareFrame(long elapsed, bool cycleColors, bool sprayEnabled = true,
-            bool simultaneousLasers = false)
+        internal Rectangle PrepareFrame(long elapsed, bool cycleColors)
         {
             _phase = (int)(elapsed % CycleMilliseconds);
-            bool together = _hasNostrils && simultaneousLasers;
-            int eyesAge = PairAge(_phase);
-            int noseAge = PairAge(_phase + PairMilliseconds);
-            _eyeBeam = !_hasNostrils || together ? 1f : PairPower(eyesAge);
-            _noseBeam = _hasNostrils ? (together ? 1f : PairPower(noseAge)) : 0f;
-            SetSprayFrame(sprayEnabled, together, eyesAge, noseAge);
             _laserColor = cycleColors ? LaserColors[(int)(elapsed / FrameMilliseconds % LaserColors.Length)] : Red;
             Rectangle bounds = Rectangle.Empty;
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < _eyes.Length; i++)
             {
                 Include(ref bounds, _eyes[i], _eyes[i], 70);
-                if (_hasNostrils)
-                    Include(ref bounds, _nostrils[i], _nostrils[i], 54);
-
-                if (_eyeBeam > 0)
-                    PrepareBeam(ref bounds, _eyes[i], i, elapsed,
-                        !_hasNostrils || together ? BeamTrailMilliseconds : eyesAge, false);
-                if (_noseBeam > 0)
-                    PrepareBeam(ref bounds, _nostrils[i], i, elapsed,
-                        together ? BeamTrailMilliseconds : noseAge, true);
-
-                if (_earPuffPower > 0)
-                    Include(ref bounds, _ears[i], Offset(_ears[i], i, EarJetLength, -115), 205);
-                if (_nosePuffPower > 0)
-                    Include(ref bounds, _nostrils[i], Offset(_nostrils[i], i, NoseJetLength, 207), 180);
+                PrepareBeam(ref bounds, _eyes[i], i, elapsed);
             }
             return Rectangle.Intersect(_screen, bounds);
-        }
-
-        private void SetSprayFrame(bool enabled, bool together, int eyesAge, int noseAge)
-        {
-            _earPuffPower = _nosePuffPower = 0f;
-            if (!enabled)
-                return;
-
-            if (together)
-            {
-                int age = eyesAge % PairMilliseconds;
-                _earPuff = _nosePuff = age / (float)PairMilliseconds;
-                _earPuffPower = _nosePuffPower =
-                    Smooth(age / 160f) * Smooth((PairMilliseconds - age) / 320f);
-                return;
-            }
-
-            float jetDuration = PairMilliseconds + 2 * CrossfadeHalfMilliseconds;
-            _earPuff = eyesAge / jetDuration;
-            _nosePuff = noseAge / jetDuration;
-            _earPuffPower = PuffVisible(_earPuff) ? _eyeBeam : 0f;
-            _nosePuffPower = PuffVisible(_nosePuff) ? _noseBeam : 0f;
         }
 
         internal void Draw(Graphics graphics)
         {
             Color hot = Mix(_laserColor, BeamCore, 0.42f);
-            for (int i = 0; i < 2; i++)
-            {
-                if (_earPuffPower > 0)
-                    DrawPuff(graphics, _ears[i], i, _earPuff, _earPuffPower, false);
-                if (_nosePuffPower > 0)
-                    DrawPuff(graphics, _nostrils[i], i, _nosePuff, _nosePuffPower, true);
-            }
-
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < _eyes.Length; i++)
             {
                 float pulse = 0.87f + 0.13f * (float)Wave(_phase, 33, i * 2);
-                if (_eyeBeam > 0)
-                    DrawBeam(graphics, _eyes[i], _beamEnds[i], _trailEnds[i], _laserColor, hot, _eyeBeam * pulse, i, false);
-                if (_noseBeam > 0)
-                    DrawBeam(graphics, _nostrils[i], _beamEnds[i + 2], _trailEnds[i + 2], _laserColor, hot, _noseBeam * pulse, i, true);
+                DrawBeam(graphics, _eyes[i], _beamEnds[i], _trailEnds[i], _laserColor, hot, pulse, i);
 
                 float flicker = 0.85f + 0.15f * (float)Wave(_phase, 22, i);
-                DrawEmitter(graphics, _eyes[i], Red, (0.15f + 0.78f * _eyeBeam) * flicker, 1f);
-                if (_hasNostrils)
-                    DrawEmitter(graphics, _nostrils[i], Red, (0.22f + 0.81f * _noseBeam) * flicker, 0.78f);
+                DrawEmitter(graphics, _eyes[i], Red, (0.15f + 0.78f) * flicker);
             }
         }
 
         private void DrawBeam(Graphics graphics, PointF start, PointF end, PointF trailEnd,
-            Color color, Color hot, float energy, int side, bool nose)
+            Color color, Color hot, float energy, int side)
         {
-            float width = nose ? 0.82f : 1f;
-            DrawLine(graphics, start, trailEnd, color, 29 * width, 20 * energy);
-            DrawLine(graphics, start, trailEnd, hot, 7 * width, 41 * energy);
-            DrawLine(graphics, start, end, color, 86 * width, 14 * energy);
-            DrawLine(graphics, start, end, color, 60 * width, 25 * energy);
-            DrawLine(graphics, start, end, color, 38 * width, 46 * energy);
-            DrawLine(graphics, start, end, color, 21 * width, 91 * energy);
-            DrawLine(graphics, start, end, hot, 10 * width, 234 * energy);
-            DrawLine(graphics, start, end, BeamCore, 3.8f * width, 255 * energy);
+            DrawLine(graphics, start, trailEnd, color, 29, 20 * energy);
+            DrawLine(graphics, start, trailEnd, hot, 7, 41 * energy);
+            DrawLine(graphics, start, end, color, 86, 14 * energy);
+            DrawLine(graphics, start, end, color, 60, 25 * energy);
+            DrawLine(graphics, start, end, color, 38, 46 * energy);
+            DrawLine(graphics, start, end, color, 21, 91 * energy);
+            DrawLine(graphics, start, end, hot, 10, 234 * energy);
+            DrawLine(graphics, start, end, BeamCore, 3.8f, 255 * energy);
 
             for (int i = 0; i < 4; i++)
             {
@@ -638,67 +551,28 @@ namespace WallpaperRotator
                 PointF a = Interpolate(start, end, Math.Max(0f, progress - 0.09f));
                 PointF b = Interpolate(start, end, progress);
                 float pulse = (float)Math.Sin(progress * Math.PI);
-                Glow(graphics, b, 26 * width, 0.43f * energy * pulse, color);
-                DrawLine(graphics, a, b, BeamCore, 7.2f * width, 230 * energy * pulse);
+                Glow(graphics, b, 26, 0.43f * energy * pulse, color);
+                DrawLine(graphics, a, b, BeamCore, 7.2f, 230 * energy * pulse);
             }
         }
 
-        private void DrawEmitter(Graphics graphics, PointF point, Color color, float power, float size)
+        private void DrawEmitter(Graphics graphics, PointF point, Color color, float power)
         {
-            Glow(graphics, point, 63 * size, power * 0.71f, color);
-            Glow(graphics, point, 35 * size, power * 0.84f, color);
-            Glow(graphics, point, 16 * size, power * 0.97f, Mix(color, BeamCore, 0.48f));
-            float radius = Math.Max(0.8f, 4.7f * size * _scale);
+            Glow(graphics, point, 63, power * 0.71f, color);
+            Glow(graphics, point, 35, power * 0.84f, color);
+            Glow(graphics, point, 16, power * 0.97f, Mix(color, BeamCore, 0.48f));
+            float radius = Math.Max(0.8f, 4.7f * _scale);
             _core.Color = Color.FromArgb(Alpha(247 * power), color);
             graphics.FillEllipse(_core, point.X - radius, point.Y - radius, radius * 2, radius * 2);
             if (power > 0.46f)
             {
-                float flash = 50 * size * power;
+                float flash = 50 * power;
                 Color rays = Mix(color, BeamCore, 0.63f);
                 DrawLine(graphics, Offset(point, 0, flash, 0), Offset(point, 1, flash, 0), rays, 1.6f, 165 * power);
                 DrawLine(graphics, Offset(point, 0, 0, -flash * 0.68f), Offset(point, 1, 0, flash * 0.68f),
                     rays, 1.3f, 128 * power);
-                Glow(graphics, point, 10 * size, power, BeamCore);
+                Glow(graphics, point, 10, power, BeamCore);
             }
-        }
-
-        private void DrawPuff(Graphics graphics, PointF origin, int side, float progress, float power, bool nose)
-        {
-            // One jet per firing phase. The front rolls outward while new vapor feeds the nozzle.
-            float jetLength = nose ? NoseJetLength : EarJetLength;
-            float rise = nose ? 207f : -115f;
-            for (int i = VaporSpread.Length - 1; i >= 0; i--)
-            {
-                float age = (progress - i * 0.020f) / 0.66f;
-                if (age <= 0 || age >= 1)
-                    continue;
-
-                float travel = age * (1.50f - 0.50f * age);
-                float spread = VaporSpread[i] * age;
-                float curl = (float)Math.Sin(age * 10.5 + i * 0.59 + side * 0.9) * age;
-                float x = travel * jetLength + spread * 27 + curl * 31;
-                float y = travel * rise + spread * (nose ? 55 : 70) + curl * 33;
-                float radius = 8 + age * (nose ? 47 : 58) + (i % 4) * 2;
-                float opacity = power * Smooth(age / 0.065f) * (1f - Smooth((age - 0.32f) / 0.68f));
-                bool warm = nose && i % 3 == 0;
-                Bitmap[] sprites = warm ? _warmVaporSprites : _vaporSprites;
-                int level = (int)(opacity * (sprites.Length - 1) + 0.5f);
-                if (level == 0)
-                    continue;
-
-                PointF point = Offset(origin, side, x, y);
-                float extent = radius * 1.32f * _scale;
-                graphics.DrawImage(sprites[level], point.X - extent, point.Y - extent, extent * 2, extent * 2);
-            }
-            Glow(graphics, origin, nose ? 24 : 33, power * 0.81f, Vapor);
-        }
-
-        private static float[] BuildVaporSpread()
-        {
-            var spread = new float[40];
-            for (int i = 0; i < spread.Length; i++)
-                spread[i] = (float)Math.Sin(i * 2.39996);
-            return spread;
         }
 
         private void DrawLine(Graphics graphics, PointF start, PointF end, Color color, float width, float opacity)
@@ -734,23 +608,22 @@ namespace WallpaperRotator
             bounds = bounds.IsEmpty ? effect : Rectangle.Union(bounds, effect);
         }
 
-        private void PrepareBeam(ref Rectangle bounds, PointF origin, int side, long elapsed, int age, bool nose)
+        private void PrepareBeam(ref Rectangle bounds, PointF origin, int side, long elapsed)
         {
-            int index = nose ? side + 2 : side;
-            long previous = Math.Max(0, elapsed - Math.Min(BeamTrailMilliseconds, age));
-            _beamEnds[index] = RayToEdge(origin, side, BeamTilt(elapsed, index, nose));
-            _trailEnds[index] = RayToEdge(origin, side, BeamTilt(previous, index, nose));
-            Include(ref bounds, origin, _beamEnds[index], 49);
-            Include(ref bounds, origin, _trailEnds[index], 19);
+            long previous = Math.Max(0, elapsed - BeamTrailMilliseconds);
+            _beamEnds[side] = RayToEdge(origin, side, BeamTilt(elapsed, side));
+            _trailEnds[side] = RayToEdge(origin, side, BeamTilt(previous, side));
+            Include(ref bounds, origin, _beamEnds[side], 49);
+            Include(ref bounds, origin, _trailEnds[side], 19);
         }
 
-        private double BeamTilt(long elapsed, int index, bool nose)
+        private double BeamTilt(long elapsed, int index)
         {
             long step = elapsed / SweepTargetMilliseconds;
             float blend = Smooth((elapsed % SweepTargetMilliseconds) / (float)SweepTargetMilliseconds);
             double start = SweepTarget(step, index);
             double angle = start + (SweepTarget(step + 1, index) - start) * blend;
-            return nose ? 0.37 + angle * 1.11 : -1.22 + angle * 2.38;
+            return -1.22 + angle * 2.38;
         }
 
         private double SweepTarget(long step, int index)
@@ -768,17 +641,6 @@ namespace WallpaperRotator
         private static double Wave(int time, int cycles, double phase)
         {
             return Math.Sin(time * (2.0 * Math.PI / CycleMilliseconds) * cycles + phase);
-        }
-
-        private static int PairAge(int phase)
-        {
-            return (phase + CrossfadeHalfMilliseconds) % CycleMilliseconds;
-        }
-
-        private static float PairPower(int age)
-        {
-            const float duration = 2 * CrossfadeHalfMilliseconds;
-            return Smooth(age / duration) * Smooth((PairMilliseconds + duration - age) / duration);
         }
 
         private PointF RayToEdge(PointF origin, int side, double tilt)
@@ -804,42 +666,6 @@ namespace WallpaperRotator
             return new PointF(a.X + (b.X - a.X) * amount, a.Y + (b.Y - a.Y) * amount);
         }
 
-        private static Bitmap[] BuildVaporSprites(Color color)
-        {
-            const int size = 64;
-            var sprites = new Bitmap[20];
-            var pixels = new byte[size * size * 4];
-            for (int level = 1; level < sprites.Length; level++)
-            {
-                float opacity = (float)level / (sprites.Length - 1);
-                for (int y = 0; y < size; y++)
-                {
-                    for (int x = 0; x < size; x++)
-                    {
-                        double dx = (x + 0.5) * 2.0 / size - 1.0;
-                        double dy = (y + 0.5) * 2.0 / size - 1.0;
-                        double radius = Math.Sqrt(dx * dx + dy * dy);
-                        float haze = Math.Max(0f, 1f - (float)radius);
-                        float center = Math.Max(0f, 1f - (float)radius * 1.32f);
-                        int alpha = Alpha(255 * opacity * (0.17f * haze * haze + 0.60f * center));
-                        int offset = (y * size + x) * 4;
-                        pixels[offset] = (byte)(color.B * alpha / 255);
-                        pixels[offset + 1] = (byte)(color.G * alpha / 255);
-                        pixels[offset + 2] = (byte)(color.R * alpha / 255);
-                        pixels[offset + 3] = (byte)alpha;
-                    }
-                }
-
-                Bitmap sprite = new Bitmap(size, size, PixelFormat.Format32bppPArgb);
-                var data = sprite.LockBits(new Rectangle(0, 0, size, size), ImageLockMode.WriteOnly,
-                    PixelFormat.Format32bppPArgb);
-                try { Marshal.Copy(pixels, 0, data.Scan0, pixels.Length); }
-                finally { sprite.UnlockBits(data); }
-                sprites[level] = sprite;
-            }
-            return sprites;
-        }
-
         private static Color[] BuildLaserColors()
         {
             var colors = new Color[100];
@@ -861,7 +687,6 @@ namespace WallpaperRotator
         }
 
         private static int Alpha(float value) { return (int)Math.Max(0, Math.Min(255, value)); }
-        private static bool PuffVisible(float progress) { return progress > 0 && progress < 1; }
 
         private static float Smooth(float value)
         {
@@ -875,10 +700,6 @@ namespace WallpaperRotator
             _core.Dispose();
             _glow.Dispose();
             _circle.Dispose();
-            foreach (Bitmap sprite in _vaporSprites)
-                if (sprite != null) sprite.Dispose();
-            foreach (Bitmap sprite in _warmVaporSprites)
-                if (sprite != null) sprite.Dispose();
         }
     }
 
@@ -995,8 +816,6 @@ namespace WallpaperRotator
         private readonly CompositionBitmap _bitmap;
         private bool _paused;
         private bool _cycleColors;
-        private bool _sprayEnabled;
-        private bool _simultaneousLasers;
         private readonly Graphics _graphics;
         private readonly LaserScene _scene = new LaserScene();
         private readonly SolidBrush _clear = new SolidBrush(Color.Transparent);
@@ -1011,8 +830,6 @@ namespace WallpaperRotator
         private Rectangle _previousBounds;
         private long _lastFrame = -1;
         private bool _lastCycleColors;
-        private bool _lastSprayEnabled;
-        private bool _lastSimultaneousLasers;
         private int _lastIconRevision;
 
         public LaserOverlay()
@@ -1048,13 +865,10 @@ namespace WallpaperRotator
         public Exception AnimationError { get; private set; }
         public event EventHandler AnimationFailed;
 
-        public void StartAnimation(bool paused, bool cycleColors, bool sprayEnabled = true,
-            bool simultaneousLasers = false)
+        public void StartAnimation(bool paused, bool cycleColors)
         {
             _paused = paused;
             _cycleColors = cycleColors;
-            _sprayEnabled = sprayEnabled;
-            _simultaneousLasers = simultaneousLasers;
             if (paused)
                 _animationClock.Stop();
             else if (_configured)
@@ -1067,7 +881,7 @@ namespace WallpaperRotator
         {
             try
             {
-                Render(_paused, _cycleColors, _sprayEnabled, _simultaneousLasers);
+                Render(_paused, _cycleColors);
             }
             catch (Exception ex)
             {
@@ -1240,8 +1054,7 @@ namespace WallpaperRotator
             }
         }
 
-        public void Render(bool paused, bool cycleColors, bool sprayEnabled = true,
-            bool simultaneousLasers = false)
+        public void Render(bool paused, bool cycleColors)
         {
             if (!_configured)
                 return;
@@ -1254,12 +1067,11 @@ namespace WallpaperRotator
                 return;
 
             long frame = _animationClock.ElapsedMilliseconds / LaserScene.FrameMilliseconds;
-            if (frame == _lastFrame && cycleColors == _lastCycleColors && sprayEnabled == _lastSprayEnabled
-                && simultaneousLasers == _lastSimultaneousLasers && _iconRevision == _lastIconRevision)
+            if (frame == _lastFrame && cycleColors == _lastCycleColors
+                && _iconRevision == _lastIconRevision)
                 return;
 
-            Rectangle bounds = _scene.PrepareFrame(frame * LaserScene.FrameMilliseconds, cycleColors,
-                sprayEnabled, simultaneousLasers);
+            Rectangle bounds = _scene.PrepareFrame(frame * LaserScene.FrameMilliseconds, cycleColors);
             Rectangle dirty = _previousBounds.IsEmpty ? bounds : Rectangle.Union(_previousBounds, bounds);
             if (dirty.Width <= 0 || dirty.Height <= 0)
                 return;
@@ -1294,8 +1106,6 @@ namespace WallpaperRotator
             }
             _lastFrame = frame;
             _lastCycleColors = cycleColors;
-            _lastSprayEnabled = sprayEnabled;
-            _lastSimultaneousLasers = simultaneousLasers;
             _lastIconRevision = _iconRevision;
         }
 

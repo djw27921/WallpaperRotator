@@ -47,8 +47,6 @@ $script:LaserOverlaySourcePath = ''
 $script:LaserOverlayFailed = $false
 $script:LaserEnabled = $true
 $script:LaserColorEnabled = $false
-$script:SprayEnabled = $true
-$script:SimultaneousLasers = $false
 $script:LaserTemplatePoints = @()
 $script:OwnsMutex = $false
 $script:Mutex = $null
@@ -62,8 +60,6 @@ $script:PauseItem = $null
 $script:DynamicColorItem = $null
 $script:LaserItem = $null
 $script:LaserColorItem = $null
-$script:SprayItem = $null
-$script:SimultaneousLasersItem = $null
 $script:ReloadItem = $null
 $script:OpenFolderItem = $null
 $script:ExitItem = $null
@@ -487,8 +483,6 @@ function Load-Settings {
     $script:DynamicColorEnabled = $false
     $script:LaserEnabled = $true
     $script:LaserColorEnabled = $false
-    $script:SprayEnabled = $true
-    $script:SimultaneousLasers = $false
     if (-not (Test-Path -LiteralPath $script:SettingsPath -PathType Leaf)) { return }
 
     try {
@@ -503,14 +497,6 @@ function Load-Settings {
         if ($null -ne $laserColor) {
             $script:LaserColorEnabled = [bool]$laserColor.Value
         }
-        $spray = $settings.PSObject.Properties['SprayEnabled']
-        if ($null -ne $spray -and $spray.Value -is [bool]) {
-            $script:SprayEnabled = $spray.Value
-        }
-        $simultaneousLasers = $settings.PSObject.Properties['SimultaneousLasers']
-        if ($null -ne $simultaneousLasers -and $simultaneousLasers.Value -is [bool]) {
-            $script:SimultaneousLasers = $simultaneousLasers.Value
-        }
     } catch { }
 }
 
@@ -520,8 +506,6 @@ function Save-Settings {
             DynamicColorEnabled = $script:DynamicColorEnabled
             LaserEnabled = $script:LaserEnabled
             LaserColorEnabled = $script:LaserColorEnabled
-            SprayEnabled = $script:SprayEnabled
-            SimultaneousLasers = $script:SimultaneousLasers
         }
         $json = $settings | ConvertTo-Json
         [System.IO.File]::WriteAllText($script:SettingsPath, $json, (New-Object System.Text.UTF8Encoding($false)))
@@ -709,23 +693,6 @@ function Update-TrayState {
         $script:LaserColorItem.Text = if ($script:LaserColorEnabled) { '镭射变色：开' } else { '镭射变色：关' }
     }
 
-    if ($null -ne $script:SprayItem) {
-        $script:SprayItem.Enabled = $hasLaserTemplate
-        $script:SprayItem.Checked = $script:SprayEnabled
-        $script:SprayItem.Text = if ($script:SprayEnabled) { '喷气：开' } else { '喷气：关' }
-    }
-
-    if ($null -ne $script:SimultaneousLasersItem) {
-        $hasNostrilMarkers = $script:LaserTemplatePoints.Count -ge 8
-        $script:SimultaneousLasersItem.Enabled = $hasNostrilMarkers
-        $script:SimultaneousLasersItem.Checked = ($hasNostrilMarkers -and $script:SimultaneousLasers)
-        $script:SimultaneousLasersItem.Text = if ($hasNostrilMarkers) {
-            if ($script:SimultaneousLasers) { '眼鼻同时镭射：开' } else { '眼鼻同时镭射：关' }
-        } else {
-            '眼鼻同时镭射：缺少鼻孔点位'
-        }
-    }
-
     if ($count -eq 0) {
         if ([string]::IsNullOrWhiteSpace($script:LastError)) {
             if ($null -ne $script:StatusItem) {
@@ -896,16 +863,13 @@ function Reload-Images {
         }
     }
 
-    # Prefer a four-marker template. Older pictures with two markers still support eye lasers.
+    # Use the first image with eye markers as the template for the playlist.
     $templateImage = $null
     foreach ($image in $prepared) {
         if ($image.LaserWidth -le 0 -or $image.LaserHeight -le 0) { continue }
-        if ($image.LaserPoints.Count -ge 8) {
+        if ($image.LaserPoints.Count -eq 4) {
             $templateImage = $image
             break
-        }
-        if ($null -eq $templateImage -and $image.LaserPoints.Count -ge 4) {
-            $templateImage = $image
         }
     }
 
@@ -1043,8 +1007,7 @@ function Set-LaserOverlayError {
 function Sync-LaserOverlay {
     $image = Get-CurrentImageItem
     if (Ensure-LaserOverlay -ImageItem $image) {
-        $script:LaserOverlay.StartAnimation(
-            $script:IsPaused, $script:LaserColorEnabled, $script:SprayEnabled, $script:SimultaneousLasers)
+        $script:LaserOverlay.StartAnimation($script:IsPaused, $script:LaserColorEnabled)
     }
 }
 
@@ -1314,8 +1277,6 @@ function Create-TrayIcon {
     $script:LaserItem.CheckOnClick = $false
     $script:LaserColorItem = New-Object System.Windows.Forms.ToolStripMenuItem -ArgumentList '镭射变色：关'
     $script:LaserColorItem.CheckOnClick = $false
-    $script:SprayItem = New-Object System.Windows.Forms.ToolStripMenuItem -ArgumentList '喷气：开'
-    $script:SimultaneousLasersItem = New-Object System.Windows.Forms.ToolStripMenuItem -ArgumentList '眼鼻同时镭射：关'
     $script:ReloadItem = New-Object System.Windows.Forms.ToolStripMenuItem -ArgumentList '重新加载图片'
     $script:OpenFolderItem = New-Object System.Windows.Forms.ToolStripMenuItem -ArgumentList '打开图片文件夹'
     $script:ExitItem = New-Object System.Windows.Forms.ToolStripMenuItem -ArgumentList '退出'
@@ -1342,16 +1303,6 @@ function Create-TrayIcon {
         Save-Settings
         Update-TrayState
     })
-    $script:SprayItem.Add_Click({
-        $script:SprayEnabled = -not $script:SprayEnabled
-        Save-Settings
-        Update-TrayState
-    })
-    $script:SimultaneousLasersItem.Add_Click({
-        $script:SimultaneousLasers = -not $script:SimultaneousLasers
-        Save-Settings
-        Update-TrayState
-    })
     $script:ReloadItem.Add_Click({
         try {
             Reload-Images
@@ -1375,8 +1326,6 @@ function Create-TrayIcon {
     [void]$menu.Items.Add($script:DynamicColorItem)
     [void]$menu.Items.Add($script:LaserItem)
     [void]$menu.Items.Add($script:LaserColorItem)
-    [void]$menu.Items.Add($script:SprayItem)
-    [void]$menu.Items.Add($script:SimultaneousLasersItem)
     [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
     [void]$menu.Items.Add($script:ReloadItem)
     [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
@@ -1512,7 +1461,7 @@ function Start-WallpaperPreview {
     $interval = [Math]::Max(250, [int][Math]::Floor($script:TickMilliseconds / $items[0].FrameCount))
     $script:Window = [WallpaperRotator.WallpaperPreview]::new(
         [WallpaperRotator.WallpaperPreview+Frame[]]$frames, $interval, $script:LaserEnabled,
-        $script:LaserColorEnabled, $script:SprayEnabled, $script:SimultaneousLasers)
+        $script:LaserColorEnabled)
     $script:Window.Text = '壁纸轮播 · 实时预览'
     $script:Window.Icon = Get-AppIcon
     Update-CacheRetention -Playlist $items
