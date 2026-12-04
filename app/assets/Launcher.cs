@@ -7,8 +7,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("图片壁纸轮播")]
 [assembly: AssemblyDescription("静默启动图片壁纸轮播脚本")]
 [assembly: AssemblyProduct("图片壁纸轮播")]
-[assembly: AssemblyVersion("0.9.0.0")]
-[assembly: AssemblyFileVersion("0.9.0.0")]
+[assembly: AssemblyVersion("0.9.1.0")]
+[assembly: AssemblyFileVersion("0.9.1.0")]
 
 namespace WallpaperRotatorLauncher
 {

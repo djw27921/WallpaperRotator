@@ -47,7 +47,7 @@ $script:LaserOverlaySourcePath = ''
 $script:LaserOverlayFailed = $false
 $script:LaserEnabled = $true
 $script:LaserColorEnabled = $false
-$script:LaserTemplatePoints = @()
+$script:HasLaserMarkers = $false
 $script:OwnsMutex = $false
 $script:Mutex = $null
 $script:Window = $null
@@ -674,12 +674,11 @@ function Update-TrayState {
         }
     }
 
-    $hasLaserTemplate = $script:LaserTemplatePoints.Count -ge 4
     if ($null -ne $script:LaserItem) {
-        $script:LaserItem.Enabled = $hasLaserTemplate
-        $script:LaserItem.Checked = ($script:LaserEnabled -and $hasLaserTemplate)
-        if (-not $hasLaserTemplate) {
-            $script:LaserItem.Text = '镭射眼：无眼位'
+        $script:LaserItem.Enabled = $script:HasLaserMarkers
+        $script:LaserItem.Checked = ($script:LaserEnabled -and $script:HasLaserMarkers)
+        if (-not $script:HasLaserMarkers) {
+            $script:LaserItem.Text = '镭射眼：未检测到红点'
         } elseif ($script:LaserEnabled) {
             $script:LaserItem.Text = '镭射眼：开'
         } else {
@@ -688,7 +687,7 @@ function Update-TrayState {
     }
 
     if ($null -ne $script:LaserColorItem) {
-        $script:LaserColorItem.Enabled = $hasLaserTemplate
+        $script:LaserColorItem.Enabled = $script:HasLaserMarkers
         $script:LaserColorItem.Checked = $script:LaserColorEnabled
         $script:LaserColorItem.Text = if ($script:LaserColorEnabled) { '镭射变色：开' } else { '镭射变色：关' }
     }
@@ -812,6 +811,7 @@ function Reload-Images {
     $candidates = @(Get-ImageFiles)
     $prepared = New-Object System.Collections.Generic.List[object]
     $firstError = ''
+    $script:HasLaserMarkers = $false
     $script:LaserOverlayFailed = $false
     $script:LaserOverlaySourcePath = ''
     try { if ($null -ne $script:LaserOverlay) { $script:LaserOverlay.Hide() } } catch { }
@@ -821,16 +821,15 @@ function Reload-Images {
             $cachePath = Convert-ImageToCache -SourcePath $candidate.Path
             $laserResult = $null
             try {
-                $laserPath = Join-Path ([System.IO.Path]::GetDirectoryName($cachePath)) (
-                    [System.IO.Path]::GetFileNameWithoutExtension($cachePath) + '-laser-v2.png')
-                $laserResult = [WallpaperRotator.ImageEffects]::PrepareLaserImage(
-                    $cachePath,
-                    $laserPath,
-                    237,
-                    28,
-                    36,
-                    10,
-                    3)
+                $displayImage = [System.Drawing.Image]::FromFile($cachePath)
+                try {
+                    $laserResult = [WallpaperRotator.ImageEffects]::PrepareLaserImage(
+                        $candidate.Path,
+                        [int]$displayImage.Width,
+                        [int]$displayImage.Height)
+                } finally {
+                    $displayImage.Dispose()
+                }
             } catch { }
 
             $displayPath = $cachePath
@@ -840,8 +839,8 @@ function Reload-Images {
             if ($null -ne $laserResult) {
                 $laserWidth = [int]$laserResult.Width
                 $laserHeight = [int]$laserResult.Height
-                if ($laserResult.Prepared -and $laserResult.Points.Count -ge 4) {
-                    $displayPath = $laserPath
+                if ($laserResult.Prepared) {
+                    $script:HasLaserMarkers = $true
                     $laserPoints = @($laserResult.Points)
                 }
             }
@@ -859,35 +858,6 @@ function Reload-Images {
         } catch {
             if ([string]::IsNullOrWhiteSpace($firstError)) {
                 $firstError = $_.Exception.Message
-            }
-        }
-    }
-
-    # Use the first image with eye markers as the template for the playlist.
-    $templateImage = $null
-    foreach ($image in $prepared) {
-        if ($image.LaserWidth -le 0 -or $image.LaserHeight -le 0) { continue }
-        if ($image.LaserPoints.Count -eq 4) {
-            $templateImage = $image
-            break
-        }
-    }
-
-    $script:LaserTemplatePoints = @()
-    if ($null -ne $templateImage) {
-        $templatePoints = @($templateImage.LaserPoints)
-        $templateWidth = [double]$templateImage.LaserWidth
-        $templateHeight = [double]$templateImage.LaserHeight
-        $script:LaserTemplatePoints = for ($i = 0; $i -lt $templatePoints.Count; $i += 2) {
-            $templatePoints[$i] / $templateWidth
-            $templatePoints[$i + 1] / $templateHeight
-        }
-
-        foreach ($image in $prepared) {
-            if ($image.LaserWidth -le 0 -or $image.LaserHeight -le 0) { continue }
-            $image.LaserPoints = for ($i = 0; $i -lt $script:LaserTemplatePoints.Count; $i += 2) {
-                [int][Math]::Round($script:LaserTemplatePoints[$i] * $image.LaserWidth)
-                [int][Math]::Round($script:LaserTemplatePoints[$i + 1] * $image.LaserHeight)
             }
         }
     }
@@ -959,7 +929,7 @@ function Ensure-LaserOverlay {
         return $false
     }
 
-    if ($null -eq $ImageItem -or $null -eq $ImageItem.LaserPoints -or $ImageItem.LaserPoints.Count -lt 4) {
+    if ($null -eq $ImageItem -or $null -eq $ImageItem.LaserPoints -or $ImageItem.LaserPoints.Count -lt 2) {
         if ($null -ne $script:LaserOverlay) { $script:LaserOverlay.Hide() }
         return $false
     }

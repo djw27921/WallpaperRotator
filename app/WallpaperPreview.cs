@@ -158,7 +158,7 @@ namespace WallpaperRotator
         private void ConfigureScene()
         {
             int[] points = _frames[_frameIndex].Points;
-            _drawLaser = _scene != null && points.Length >= 4 && ClientSize.Width > 0 && ClientSize.Height > 0;
+            _drawLaser = _scene != null && points.Length >= 2 && ClientSize.Width > 0 && ClientSize.Height > 0;
             if (_drawLaser)
                 _scene.Configure(ClientSize, _current.Width, _current.Height, 3, points);
         }

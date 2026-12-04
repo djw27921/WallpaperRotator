@@ -1,4 +1,6 @@
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -231,169 +233,143 @@ namespace WallpaperRotator
         }
 
         public static MarkerPreparationResult PrepareLaserImage(
-            string sourcePath,
-            string destinationPath,
-            int markerRed,
-            int markerGreen,
-            int markerBlue,
-            int tolerance,
-            int minimumPixels)
+            string sourcePath, int displayWidth, int displayHeight)
         {
-            MarkerPreparationResult result = new MarkerPreparationResult();
-            result.Points = new int[0];
-            result.Prepared = false;
+            var result = new MarkerPreparationResult
+            {
+                Points = new int[0],
+                Width = displayWidth,
+                Height = displayHeight
+            };
 
             using (Image source = Image.FromFile(sourcePath))
-            using (Bitmap output = new Bitmap(source.Width, source.Height, PixelFormat.Format24bppRgb))
-            using (Graphics graphics = Graphics.FromImage(output))
             {
-                result.Width = source.Width;
-                result.Height = source.Height;
-                graphics.Clear(Color.White);
-                graphics.CompositingMode = CompositingMode.SourceCopy;
-                graphics.DrawImage(source, new Rectangle(0, 0, source.Width, source.Height));
-
-                BitmapData data = output.LockBits(
-                    new Rectangle(0, 0, output.Width, output.Height),
-                    ImageLockMode.ReadWrite,
-                    PixelFormat.Format24bppRgb);
                 try
                 {
-                    int stride = data.Stride;
-                    byte[] pixels = new byte[stride * output.Height];
-                    Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
-
-                    var points = new System.Collections.Generic.List<PointF>();
-                    var counts = new System.Collections.Generic.List<int>();
-                    for (int y = 0; y < output.Height; y++)
+                    if (source.PropertyIdList != null && Array.IndexOf(source.PropertyIdList, 0x0112) >= 0)
                     {
-                        int row = y * stride;
-                        for (int x = 0; x < output.Width; x++)
+                        int orientation = source.GetPropertyItem(0x0112).Value[0];
+                        switch (orientation)
                         {
-                            int index = row + x * 3;
-                            int blue = pixels[index];
-                            int green = pixels[index + 1];
-                            int red = pixels[index + 2];
-                            if (Math.Abs(red - markerRed) <= tolerance &&
-                                Math.Abs(green - markerGreen) <= tolerance &&
-                                Math.Abs(blue - markerBlue) <= tolerance)
-                            {
-                                int cluster = -1;
-                                for (int i = 0; i < points.Count; i++)
-                                {
-                                    float dx = points[i].X - x;
-                                    float dy = points[i].Y - y;
-                                    if (dx * dx + dy * dy <= 64f)
-                                    {
-                                        cluster = i;
-                                        break;
-                                    }
-                                }
-
-                                if (cluster < 0)
-                                {
-                                    points.Add(new PointF(x, y));
-                                    counts.Add(1);
-                                }
-                                else
-                                {
-                                    int count = counts[cluster] + 1;
-                                    points[cluster] = new PointF(
-                                        (points[cluster].X * counts[cluster] + x) / count,
-                                        (points[cluster].Y * counts[cluster] + y) / count);
-                                    counts[cluster] = count;
-                                }
-                            }
+                            case 2: source.RotateFlip(RotateFlipType.RotateNoneFlipX); break;
+                            case 3: source.RotateFlip(RotateFlipType.Rotate180FlipNone); break;
+                            case 4: source.RotateFlip(RotateFlipType.RotateNoneFlipY); break;
+                            case 5: source.RotateFlip(RotateFlipType.Rotate90FlipX); break;
+                            case 6: source.RotateFlip(RotateFlipType.Rotate90FlipNone); break;
+                            case 7: source.RotateFlip(RotateFlipType.Rotate270FlipX); break;
+                            case 8: source.RotateFlip(RotateFlipType.Rotate270FlipNone); break;
                         }
                     }
+                }
+                catch (ArgumentException)
+                {
+                }
 
-                    var centers = new System.Collections.Generic.List<PointF>();
-                    for (int i = 0; i < points.Count; i++)
+                using (var image = new Bitmap(source.Width, source.Height, PixelFormat.Format24bppRgb))
+                {
+                    using (Graphics graphics = Graphics.FromImage(image))
                     {
-                        if (counts[i] >= minimumPixels)
-                            centers.Add(points[i]);
+                        graphics.Clear(Color.White);
+                        graphics.CompositingMode = CompositingMode.SourceCopy;
+                        graphics.DrawImage(source, 0, 0, source.Width, source.Height);
                     }
 
-                    if (centers.Count >= 2)
+                var bounds = new Rectangle(0, 0, image.Width, image.Height);
+                BitmapData data = image.LockBits(bounds, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+                try
+                {
+                    int stride = Math.Abs(data.Stride);
+                    byte[] pixels = new byte[stride * image.Height];
+                    for (int y = 0; y < image.Height; y++)
+                        Marshal.Copy(IntPtr.Add(data.Scan0, y * data.Stride), pixels, y * stride, stride);
+
+                    var markers = FindLaserMarkers(pixels, bounds, stride);
+                    markers.Sort((first, second) =>
                     {
-                        for (int markerIndex = 0; markerIndex < centers.Count; markerIndex++)
-                        {
-                            PointF center = centers[markerIndex];
-                            double sumBlue = 0, sumGreen = 0, sumRed = 0;
-                            int samples = 0;
-                            for (int angle = 0; angle < 360; angle += 20)
-                            {
-                                double radians = angle * Math.PI / 180.0;
-                                int sx = (int)Math.Round(center.X + Math.Cos(radians) * 8.0);
-                                int sy = (int)Math.Round(center.Y + Math.Sin(radians) * 8.0);
-                                if (sx < 0 || sy < 0 || sx >= output.Width || sy >= output.Height)
-                                    continue;
-                                int sampleIndex = sy * stride + sx * 3;
-                                sumBlue += pixels[sampleIndex];
-                                sumGreen += pixels[sampleIndex + 1];
-                                sumRed += pixels[sampleIndex + 2];
-                                samples++;
-                            }
+                        int horizontal = first.Center.X.CompareTo(second.Center.X);
+                        return horizontal != 0 ? horizontal : first.Center.Y.CompareTo(second.Center.Y);
+                    });
 
-                            if (samples == 0)
-                                continue;
-
-                            byte fillBlue = (byte)Math.Round(sumBlue / samples);
-                            byte fillGreen = (byte)Math.Round(sumGreen / samples);
-                            byte fillRed = (byte)Math.Round(sumRed / samples);
-                            int radius = 5;
-                            for (int dy = -radius; dy <= radius; dy++)
-                            {
-                                for (int dx = -radius; dx <= radius; dx++)
-                                {
-                                    double distance = Math.Sqrt(dx * dx + dy * dy);
-                                    if (distance > radius)
-                                        continue;
-                                    int px = (int)Math.Round(center.X + dx);
-                                    int py = (int)Math.Round(center.Y + dy);
-                                    if (px < 0 || py < 0 || px >= output.Width || py >= output.Height)
-                                        continue;
-
-                                    double mix = distance <= 3.0 ? 1.0 : (radius - distance) / 2.0;
-                                    int pixelIndex = py * stride + px * 3;
-                                    pixels[pixelIndex] = ClampToByte(pixels[pixelIndex] * (1.0 - mix) + fillBlue * mix);
-                                    pixels[pixelIndex + 1] = ClampToByte(pixels[pixelIndex + 1] * (1.0 - mix) + fillGreen * mix);
-                                    pixels[pixelIndex + 2] = ClampToByte(pixels[pixelIndex + 2] * (1.0 - mix) + fillRed * mix);
-                                }
-                            }
-                        }
-
-                        centers.Sort((first, second) => first.Y.CompareTo(second.Y));
-                        PointF left = centers[0];
-                        PointF right = centers[1];
-                        if (left.X > right.X)
-                        {
-                            left = centers[1];
-                            right = centers[0];
-                        }
-                        result.Points = new[] {
-                            (int)Math.Round(left.X), (int)Math.Round(left.Y),
-                            (int)Math.Round(right.X), (int)Math.Round(right.Y)
-                        };
-                        result.Prepared = true;
-
-                        Marshal.Copy(pixels, 0, data.Scan0, pixels.Length);
+                    result.Points = new int[markers.Count * 2];
+                    for (int i = 0; i < markers.Count; i++)
+                    {
+                        PointF center = markers[i].Center;
+                        result.Points[2 * i] = Math.Min(displayWidth - 1,
+                            (int)Math.Round(center.X * displayWidth / image.Width));
+                        result.Points[2 * i + 1] = Math.Min(displayHeight - 1,
+                            (int)Math.Round(center.Y * displayHeight / image.Height));
                     }
+                    result.Prepared = markers.Count > 0;
                 }
                 finally
                 {
-                    output.UnlockBits(data);
+                    image.UnlockBits(data);
                 }
-
-                if (result.Prepared)
-                {
-                    if (File.Exists(destinationPath))
-                        File.Delete(destinationPath);
-                    output.Save(destinationPath, ImageFormat.Png);
                 }
             }
 
             return result;
+        }
+
+        private struct LaserMarker
+        {
+            internal PointF Center;
+        }
+
+        private static List<LaserMarker> FindLaserMarkers(byte[] pixels, Rectangle bounds, int stride)
+        {
+            var markers = new List<LaserMarker>();
+            var visited = new BitArray(bounds.Width * bounds.Height);
+            var pending = new Queue<int>();
+
+            for (int y = 0; y < bounds.Height; y++)
+            {
+                for (int x = 0; x < bounds.Width; x++)
+                {
+                    if (!QueueMarkerPixel(pixels, stride, bounds.Width, x, y, visited, pending))
+                        continue;
+
+                    long sumX = 0, sumY = 0;
+                    int count = 0;
+                    while (pending.Count > 0)
+                    {
+                        int position = pending.Dequeue();
+                        int px = position % bounds.Width;
+                        int py = position / bounds.Width;
+                        sumX += px;
+                        sumY += py;
+                        count++;
+                        for (int ny = Math.Max(0, py - 1); ny <= Math.Min(bounds.Bottom - 1, py + 1); ny++)
+                        {
+                            for (int nx = Math.Max(0, px - 1); nx <= Math.Min(bounds.Right - 1, px + 1); nx++)
+                                QueueMarkerPixel(pixels, stride, bounds.Width, nx, ny, visited, pending);
+                        }
+                    }
+
+                    markers.Add(new LaserMarker
+                    {
+                        Center = new PointF((float)((double)sumX / count), (float)((double)sumY / count))
+                    });
+                }
+            }
+
+            return markers;
+        }
+
+        private static bool QueueMarkerPixel(
+            byte[] pixels, int stride, int width, int x, int y, BitArray visited, Queue<int> pending)
+        {
+            int offset = y * stride + x * 3;
+            if (pixels[offset] != 36 || pixels[offset + 1] != 28 || pixels[offset + 2] != 237)
+                return false;
+
+            int position = y * width + x;
+            if (visited[position])
+                return false;
+
+            visited[position] = true;
+            pending.Enqueue(position);
+            return true;
         }
 
         private static byte ClampToByte(double value)
@@ -459,9 +435,9 @@ namespace WallpaperRotator
         private static readonly Color[] LaserColors = BuildLaserColors();
 
         private readonly uint _sweepSeed = unchecked((uint)Guid.NewGuid().GetHashCode());
-        private readonly PointF[] _eyes = new PointF[2];
-        private readonly PointF[] _beamEnds = new PointF[2];
-        private readonly PointF[] _trailEnds = new PointF[2];
+        private PointF[] _emitters = new PointF[0];
+        private PointF[] _beamEnds = new PointF[0];
+        private PointF[] _trailEnds = new PointF[0];
         private readonly GraphicsPath _circle = new GraphicsPath();
         private readonly PathGradientBrush _glow;
         private readonly SolidBrush _core = new SolidBrush(Color.White);
@@ -503,8 +479,15 @@ namespace WallpaperRotator
             float x = (screen.Width - imageWidth * scaleX) / 2f;
             float y = (screen.Height - imageHeight * scaleY) / 2f;
             _scale = Math.Max(0.15f, (scaleX + scaleY) / 2f * imageWidth / 1920f);
-            for (int i = 0; i < _eyes.Length; i++)
-                _eyes[i] = new PointF(x + points[i * 2] * scaleX, y + points[i * 2 + 1] * scaleY);
+            int count = points.Length / 2;
+            if (_emitters.Length != count)
+            {
+                _emitters = new PointF[count];
+                _beamEnds = new PointF[count];
+                _trailEnds = new PointF[count];
+            }
+            for (int i = 0; i < count; i++)
+                _emitters[i] = new PointF(x + points[i * 2] * scaleX, y + points[i * 2 + 1] * scaleY);
         }
 
         internal Rectangle PrepareFrame(long elapsed, bool cycleColors)
@@ -512,10 +495,10 @@ namespace WallpaperRotator
             _phase = (int)(elapsed % CycleMilliseconds);
             _laserColor = cycleColors ? LaserColors[(int)(elapsed / FrameMilliseconds % LaserColors.Length)] : Red;
             Rectangle bounds = Rectangle.Empty;
-            for (int i = 0; i < _eyes.Length; i++)
+            for (int i = 0; i < _emitters.Length; i++)
             {
-                Include(ref bounds, _eyes[i], _eyes[i], 70);
-                PrepareBeam(ref bounds, _eyes[i], i, elapsed);
+                Include(ref bounds, _emitters[i], _emitters[i], 70);
+                PrepareBeam(ref bounds, _emitters[i], i, elapsed);
             }
             return Rectangle.Intersect(_screen, bounds);
         }
@@ -523,13 +506,14 @@ namespace WallpaperRotator
         internal void Draw(Graphics graphics)
         {
             Color hot = Mix(_laserColor, BeamCore, 0.42f);
-            for (int i = 0; i < _eyes.Length; i++)
+            for (int i = 0; i < _emitters.Length; i++)
             {
                 float pulse = 0.87f + 0.13f * (float)Wave(_phase, 33, i * 2);
-                DrawBeam(graphics, _eyes[i], _beamEnds[i], _trailEnds[i], _laserColor, hot, pulse, i);
+                int side = GetBeamSide(i);
+                DrawBeam(graphics, _emitters[i], _beamEnds[i], _trailEnds[i], _laserColor, hot, pulse, side);
 
                 float flicker = 0.85f + 0.15f * (float)Wave(_phase, 22, i);
-                DrawEmitter(graphics, _eyes[i], Red, (0.15f + 0.78f) * flicker);
+                DrawEmitter(graphics, _emitters[i], Red, (0.15f + 0.78f) * flicker);
             }
         }
 
@@ -608,13 +592,19 @@ namespace WallpaperRotator
             bounds = bounds.IsEmpty ? effect : Rectangle.Union(bounds, effect);
         }
 
-        private void PrepareBeam(ref Rectangle bounds, PointF origin, int side, long elapsed)
+        private int GetBeamSide(int index)
         {
+            return _emitters[index].X < _screen.Width / 2f ? 0 : 1;
+        }
+
+        private void PrepareBeam(ref Rectangle bounds, PointF origin, int index, long elapsed)
+        {
+            int side = GetBeamSide(index);
             long previous = Math.Max(0, elapsed - BeamTrailMilliseconds);
-            _beamEnds[side] = RayToEdge(origin, side, BeamTilt(elapsed, side));
-            _trailEnds[side] = RayToEdge(origin, side, BeamTilt(previous, side));
-            Include(ref bounds, origin, _beamEnds[side], 49);
-            Include(ref bounds, origin, _trailEnds[side], 19);
+            _beamEnds[index] = RayToEdge(origin, side, BeamTilt(elapsed, index));
+            _trailEnds[index] = RayToEdge(origin, side, BeamTilt(previous, index));
+            Include(ref bounds, origin, _beamEnds[index], 49);
+            Include(ref bounds, origin, _trailEnds[index], 19);
         }
 
         private double BeamTilt(long elapsed, int index)
